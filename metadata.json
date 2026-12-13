@@ -1,0 +1,6 @@
+{
+  "name": "Huddle",
+  "description": "Desktop community chat, voice channels, and direct messaging for huddleapp.com.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
