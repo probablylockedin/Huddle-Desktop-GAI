@@ -2,28 +2,40 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronRight,
+  Cloud,
   Compass,
   Copy,
   Download,
   Gamepad2,
   Hash,
+  LayoutGrid,
+  Lightbulb,
   Link2,
+  Lock,
   Megaphone,
+  MessageCircle,
   MessageSquare,
+  MessagesSquare,
   Mic,
   Moon,
   Pin,
+  Plus,
   PlusCircle,
   RotateCcw,
   Shield,
+  ShieldAlert,
   Sun,
   Volume2,
   X,
 } from 'lucide-react';
 import {
   AppSettings,
+  CanvasAppDefinition,
+  CanvasAppWidget,
   ChannelType,
+  ForumTemplateId,
   Message,
   Server,
   ServerFolder,
@@ -31,6 +43,7 @@ import {
   UserStatus,
 } from '../types/huddle';
 import { Avatar, STATUS_COLORS, STATUS_LABELS } from './Avatar';
+import { FORUM_TEMPLATES } from '../data/roomTemplates';
 
 interface BaseModalProps {
   title: string;
@@ -500,153 +513,730 @@ export const CreateServerModal: React.FC<{
   );
 };
 
-/* ---------- Create Channel Modal ---------- */
+/* ---------- Create Room Modal ---------- */
+const ROOM_TYPE_OPTIONS: {
+  id: ChannelType;
+  label: string;
+  subtitle: string;
+  helper: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'text',
+    label: 'Text',
+    subtitle: 'Messages, images & clips',
+    helper: 'Send messages, images and clips in real time.',
+    icon: Hash,
+  },
+  {
+    id: 'voice',
+    label: 'Voice',
+    subtitle: 'Hang out with voice',
+    helper: 'Jump into low-latency voice, video and screen sharing.',
+    icon: Volume2,
+  },
+  {
+    id: 'forum',
+    label: 'Forum',
+    subtitle: 'Posts in threads',
+    helper: 'Posts open as threads — members reply inside each post.',
+    icon: MessagesSquare,
+  },
+  {
+    id: 'announcement',
+    label: 'Announcement',
+    subtitle: 'Broadcast updates',
+    helper: 'Broadcast updates and release notes across your server.',
+    icon: Megaphone,
+  },
+  {
+    id: 'stage',
+    label: 'Stage',
+    subtitle: 'Live events & speakers',
+    helper: 'Host moderated talks, Q&As and live community events.',
+    icon: Mic,
+  },
+  {
+    id: 'canvas',
+    label: 'Canvas',
+    subtitle: 'An app inside a channel',
+    helper: 'A live app inside a channel — no chat, just the app.',
+    icon: LayoutGrid,
+  },
+];
+
+const FORUM_TEMPLATE_ICONS: Record<
+  ForumTemplateId,
+  React.ComponentType<{ className?: string }>
+> = {
+  blank: MessagesSquare,
+  suggestions: Lightbulb,
+  ideas: Cloud,
+  feedback: MessageCircle,
+  reports: ShieldAlert,
+};
+
 export const CreateChannelModal: React.FC<{
   server: Server;
   defaultCategoryId?: string;
+  canvasApps: CanvasAppDefinition[];
+  onCreateCustomCanvasApp?: (
+    app: Omit<CanvasAppDefinition, 'id' | 'authorType' | 'authorName'>
+  ) => string;
   onClose: () => void;
-  onCreate: (categoryId: string, name: string, type: ChannelType, topic?: string) => void;
-}> = ({ server, defaultCategoryId, onClose, onCreate }) => {
+  onCreate: (
+    categoryId: string,
+    name: string,
+    type: ChannelType,
+    topic?: string,
+    options?: {
+      isPrivate?: boolean;
+      forumTemplate?: ForumTemplateId;
+      canvasAppId?: string;
+    }
+  ) => void;
+}> = ({
+  server,
+  defaultCategoryId,
+  canvasApps,
+  onCreateCustomCanvasApp,
+  onClose,
+  onCreate,
+}) => {
   const [name, setName] = useState('');
   const [type, setType] = useState<ChannelType>('text');
+  const [forumTemplate, setForumTemplate] = useState<ForumTemplateId>('blank');
+  const [canvasAppId, setCanvasAppId] = useState<string>(
+    canvasApps[0]?.id || 'app-polls'
+  );
+  const [canvasPickerOpen, setCanvasPickerOpen] = useState(false);
+  const [buildingApp, setBuildingApp] = useState(false);
+
+  // Inline custom user-created Canvas App builder state
+  const [customAppName, setCustomAppName] = useState('');
+  const [customAppDesc, setCustomAppDesc] = useState('');
+  const [customAppColor, setCustomAppColor] = useState('#6366F1');
+  const [includePoll, setIncludePoll] = useState(true);
+  const [pollQuestion, setPollQuestion] = useState('What should we prioritize?');
+  const [includeChecklist, setIncludeChecklist] = useState(true);
+  const [includeNotes, setIncludeNotes] = useState(true);
+  const [includeCounter, setIncludeCounter] = useState(false);
+
   const [categoryId, setCategoryId] = useState(
     defaultCategoryId || server.categories[0]?.id || ''
   );
-  const [topic, setTopic] = useState('');
+  const [isPrivate, setIsPrivate] = useState(false);
+
+  const activeTypeInfo =
+    ROOM_TYPE_OPTIONS.find((r) => r.id === type) || ROOM_TYPE_OPTIONS[0];
+  const selectedCanvasApp =
+    canvasApps.find((a) => a.id === canvasAppId) || canvasApps[0];
+  const huddleApps = canvasApps.filter((a) => a.authorType === 'huddle');
+  const userApps = canvasApps.filter((a) => a.authorType === 'user');
+
+  const handleSaveCustomApp = () => {
+    if (!customAppName.trim() || !onCreateCustomCanvasApp) return;
+    const widgets: CanvasAppWidget[] = [];
+    if (includePoll) {
+      widgets.push({
+        id: `w-poll-${Date.now()}`,
+        kind: 'poll',
+        title: 'Live Poll',
+        question: pollQuestion.trim() || 'Cast your vote',
+        options: ['Option A', 'Option B', 'Option C'],
+      });
+    }
+    if (includeChecklist) {
+      widgets.push({
+        id: `w-check-${Date.now()}`,
+        kind: 'checklist',
+        title: 'Shared Checklist',
+        items: ['Kickoff item', 'Assign owner', 'Mark complete'],
+      });
+    }
+    if (includeCounter) {
+      widgets.push({
+        id: `w-cnt-${Date.now()}`,
+        kind: 'counter',
+        title: 'Shared Counter',
+        targetCount: 10,
+      });
+    }
+    if (includeNotes) {
+      widgets.push({
+        id: `w-notes-${Date.now()}`,
+        kind: 'notes',
+        title: 'Shared Notes',
+        body: 'Everyone in this room can edit and read these notes together.',
+      });
+    }
+    if (widgets.length === 0) {
+      widgets.push({
+        id: `w-notes-${Date.now()}`,
+        kind: 'notes',
+        title: 'Shared Notes',
+        body: 'Shared workspace notes.',
+      });
+    }
+    const newId = onCreateCustomCanvasApp({
+      name: customAppName.trim(),
+      description:
+        customAppDesc.trim() || 'User-created interactive Canvas app.',
+      kind: 'custom',
+      accentColor: customAppColor,
+      widgets,
+    });
+    setCanvasAppId(newId);
+    setBuildingApp(false);
+    setCanvasPickerOpen(false);
+    setCustomAppName('');
+    setCustomAppDesc('');
+  };
 
   return (
-    <BaseModal title="Create Channel" onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!name.trim() || !categoryId) return;
-          onCreate(categoryId, name, type, topic);
-          onClose();
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create Room"
+        className="w-full max-w-[460px] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        style={{
+          backgroundColor: '#161722',
+          border: '1px solid rgba(255,255,255,0.08)',
         }}
-        className="space-y-4"
       >
-        <div className="space-y-2">
-          <label
-            className="block text-xs font-semibold"
-            style={{ color: 'var(--hd-text-secondary)' }}
-          >
-            Channel Type
-          </label>
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                { id: 'text', label: 'Text', icon: Hash },
-                { id: 'announcement', label: 'Updates', icon: Megaphone },
-                { id: 'voice', label: 'Voice', icon: Volume2 },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = type === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setType(item.id)}
-                  className={`py-2.5 px-2 rounded-lg flex flex-col items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#6366F1]/20 text-[#A5A8FF] ring-1 ring-[#6366F1]'
-                      : 'bg-[var(--hd-elevated)] text-[var(--hd-text-secondary)] hover:bg-[var(--hd-surface-hover)]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <label
-            className="block text-xs font-semibold mb-1.5"
-            style={{ color: 'var(--hd-text-secondary)' }}
-          >
-            Category
-          </label>
-          <select
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            className="w-full px-3 py-2 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
-            style={{
-              backgroundColor: 'var(--hd-composer)',
-              color: 'var(--hd-text-primary)',
-            }}
-          >
-            {server.categories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            className="block text-xs font-semibold mb-1.5"
-            style={{ color: 'var(--hd-text-secondary)' }}
-          >
-            Channel Name
-          </label>
-          <input
-            type="text"
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={type === 'voice' ? 'e.g. Coffee Room' : 'e.g. release-notes'}
-            className="w-full px-3 py-2 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
-            style={{
-              backgroundColor: 'var(--hd-composer)',
-              color: 'var(--hd-text-primary)',
-            }}
-          />
-        </div>
-
-        {type !== 'voice' && (
+        {/* Header */}
+        <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-3 shrink-0">
           <div>
-            <label
-              className="block text-xs font-semibold mb-1.5"
-              style={{ color: 'var(--hd-text-secondary)' }}
-            >
-              Topic (optional)
-            </label>
-            <input
-              type="text"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              placeholder="What is this channel for?"
-              className="w-full px-3 py-2 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
-              style={{
-                backgroundColor: 'var(--hd-composer)',
-                color: 'var(--hd-text-primary)',
-              }}
-            />
+            <h3 className="font-display font-bold text-[18px] text-[#F5F6FA] leading-tight">
+              {buildingApp ? 'Create Custom Canvas App' : 'Create Room'}
+            </h3>
+            <p className="text-xs mt-1 text-[#8E91A8]">
+              {buildingApp
+                ? 'Build an interactive app that can live inside any Canvas room'
+                : `Add a new room to ${server.name}`}
+            </p>
           </div>
-        )}
-
-        <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-md text-xs font-medium hover:bg-[var(--hd-surface-hover)] cursor-pointer"
-            style={{ color: 'var(--hd-text-secondary)' }}
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer text-[#8E91A8] hover:text-white"
           >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="px-4 py-2 rounded-md text-xs font-semibold bg-[#6366F1] hover:bg-[#4F46E5] text-white disabled:opacity-50 cursor-pointer"
-          >
-            Create Channel
+            <X className="w-4 h-4" />
           </button>
         </div>
-      </form>
-    </BaseModal>
+
+        {buildingApp ? (
+          <div className="px-5 pb-5 overflow-y-auto hd-scroll space-y-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                App Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={customAppName}
+                onChange={(e) => setCustomAppName(e.target.value)}
+                placeholder="e.g. Raid Roster & Loot Poll"
+                className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-[#0E0F16] text-[#F5F6FA] placeholder-[#63667E] border border-white/[0.07] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                Description
+              </label>
+              <input
+                type="text"
+                value={customAppDesc}
+                onChange={(e) => setCustomAppDesc(e.target.value)}
+                placeholder="What can members do inside this Canvas?"
+                className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-[#0E0F16] text-[#F5F6FA] placeholder-[#63667E] border border-white/[0.07] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                Included App Modules
+              </label>
+              <div className="space-y-2">
+                {[
+                  {
+                    label: 'Live Poll',
+                    desc: 'Shared voting card',
+                    checked: includePoll,
+                    toggle: () => setIncludePoll((v) => !v),
+                  },
+                  {
+                    label: 'Shared Checklist',
+                    desc: 'Interactive tasks everyone can tick',
+                    checked: includeChecklist,
+                    toggle: () => setIncludeChecklist((v) => !v),
+                  },
+                  {
+                    label: 'Shared Notes',
+                    desc: 'Persistent collaborative scratchpad',
+                    checked: includeNotes,
+                    toggle: () => setIncludeNotes((v) => !v),
+                  },
+                  {
+                    label: 'Goal Counter',
+                    desc: 'Incrementable shared team counter',
+                    checked: includeCounter,
+                    toggle: () => setIncludeCounter((v) => !v),
+                  },
+                ].map((mod) => (
+                  <button
+                    key={mod.label}
+                    type="button"
+                    onClick={mod.toggle}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left border transition-colors cursor-pointer ${
+                      mod.checked
+                        ? 'bg-[#6366F1]/12 border-[#6366F1]'
+                        : 'bg-[#1D1E2C] border-white/[0.06] hover:bg-[#232538]'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-[#F5F6FA]">
+                        {mod.label}
+                      </div>
+                      <div className="text-[11px] text-[#8E91A8]">{mod.desc}</div>
+                    </div>
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center ${
+                        mod.checked
+                          ? 'bg-[#6366F1] text-white'
+                          : 'bg-white/[0.08] text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {includePoll && (
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                  Starter Poll Question
+                </label>
+                <input
+                  type="text"
+                  value={pollQuestion}
+                  onChange={(e) => setPollQuestion(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-[#0E0F16] text-[#F5F6FA] border border-white/[0.07] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                Accent Color
+              </label>
+              <div className="flex items-center gap-2">
+                {['#6366F1', '#EC4899', '#34D399', '#F59E0B', '#38BDF8', '#8B5CF6'].map(
+                  (hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setCustomAppColor(hex)}
+                      aria-label={`Select color ${hex}`}
+                      className={`w-7 h-7 rounded-full cursor-pointer transition-transform ${
+                        customAppColor === hex
+                          ? 'ring-2 ring-white ring-offset-2 ring-offset-[#161722] scale-105'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  )
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setBuildingApp(false)}
+                className="py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#242535] hover:bg-[#2d2f42] text-[#F5F6FA] transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={!customAppName.trim()}
+                onClick={handleSaveCustomApp}
+                className="py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#6366F1] hover:bg-[#5558E6] text-white disabled:opacity-45 transition-colors cursor-pointer"
+              >
+                Save & Select App
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!name.trim() || !categoryId) return;
+              onCreate(categoryId, name, type, undefined, {
+                isPrivate,
+                forumTemplate: type === 'forum' ? forumTemplate : undefined,
+                canvasAppId: type === 'canvas' ? canvasAppId : undefined,
+              });
+              onClose();
+            }}
+            className="px-5 pb-5 overflow-y-auto hd-scroll space-y-4"
+          >
+            {/* ROOM TYPE */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8]">
+                Room Type
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                {ROOM_TYPE_OPTIONS.map((item) => {
+                  const Icon = item.icon;
+                  const active = type === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setType(item.id);
+                        setCanvasPickerOpen(false);
+                      }}
+                      className={`relative p-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer border ${
+                        active
+                          ? 'bg-[#6366F1]/14 border-[#6366F1]'
+                          : 'bg-[#1D1E2C] border-white/[0.06] hover:bg-[#242638]'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                          active
+                            ? 'bg-white/10 text-[#F5F6FA]'
+                            : 'bg-white/[0.06] text-[#C6C8D8]'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1 pr-3">
+                        <div className="text-[13.5px] font-semibold text-[#F5F6FA] leading-tight truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] text-[#8E91A8] leading-tight mt-0.5 truncate">
+                          {item.subtitle}
+                        </div>
+                      </div>
+                      {active && (
+                        <span className="absolute top-2 right-2 w-[18px] h-[18px] rounded-full bg-[#6366F1] text-white flex items-center justify-center">
+                          <Check className="w-3 h-3 stroke-[2.75]" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-[#8E91A8] pt-0.5">{activeTypeInfo.helper}</p>
+            </div>
+
+            {/* FORUM TEMPLATE (shown when Forum is active) */}
+            {type === 'forum' && (
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8]">
+                  Forum Template
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {FORUM_TEMPLATES.map((tpl) => {
+                    const Icon = FORUM_TEMPLATE_ICONS[tpl.id];
+                    const active = forumTemplate === tpl.id;
+                    const isFullRow = tpl.id === 'reports';
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => setForumTemplate(tpl.id)}
+                        className={`relative p-3 rounded-xl flex items-start gap-2.5 text-left transition-colors cursor-pointer border ${
+                          isFullRow ? 'col-span-2' : ''
+                        } ${
+                          active
+                            ? 'bg-[#6366F1]/14 border-[#6366F1]'
+                            : 'bg-[#1D1E2C] border-white/[0.06] hover:bg-[#242638]'
+                        }`}
+                      >
+                        <span
+                          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                            tpl.id === 'reports'
+                              ? 'bg-[#EF4444]/15 text-[#F87171]'
+                              : tpl.id === 'suggestions'
+                              ? 'bg-[#F59E0B]/15 text-[#FBBF24]'
+                              : 'bg-white/[0.06] text-[#C6C8D8]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0 flex-1 pr-4">
+                          <div className="text-[13.5px] font-semibold text-[#F5F6FA] leading-tight">
+                            {tpl.label}
+                          </div>
+                          <div className="text-[11px] text-[#8E91A8] leading-snug mt-0.5">
+                            {tpl.subtitle}
+                          </div>
+                        </div>
+                        {active && (
+                          <span className="absolute top-2 right-2 w-[18px] h-[18px] rounded-full bg-[#6366F1] text-white flex items-center justify-center">
+                            <Check className="w-3 h-3 stroke-[2.75]" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* CANVAS APP PICKER (shown when Canvas is active) */}
+            {type === 'canvas' && (
+              <div className="space-y-2 relative">
+                <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8]">
+                  Canvas App
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setCanvasPickerOpen((v) => !v)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0E0F16] border border-white/[0.08] flex items-center justify-between gap-2 text-left cursor-pointer hover:border-white/[0.16] transition-colors"
+                >
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: selectedCanvasApp?.accentColor || '#6366F1',
+                      }}
+                    />
+                    <span className="text-sm font-medium text-[#F5F6FA] truncate">
+                      {selectedCanvasApp?.name || 'Polls'}
+                    </span>
+                    {selectedCanvasApp && (
+                      <span className="text-[11px] text-[#8E91A8] truncate">
+                        ·{' '}
+                        {selectedCanvasApp.authorType === 'huddle'
+                          ? 'Huddle App'
+                          : `by ${selectedCanvasApp.authorName}`}
+                      </span>
+                    )}
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#8E91A8] shrink-0 transition-transform ${
+                      canvasPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {canvasPickerOpen && (
+                  <div
+                    className="rounded-xl p-1.5 space-y-2 max-h-60 overflow-y-auto hd-scroll shadow-xl"
+                    style={{
+                      backgroundColor: '#11121B',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                    }}
+                  >
+                    <div>
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.06em] text-[#8E91A8]">
+                        Huddle Apps
+                      </div>
+                      {huddleApps.map((app) => {
+                        const chosen = app.id === canvasAppId;
+                        return (
+                          <button
+                            key={app.id}
+                            type="button"
+                            onClick={() => {
+                              setCanvasAppId(app.id);
+                              setCanvasPickerOpen(false);
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                              chosen
+                                ? 'bg-[#6366F1]/20 text-white'
+                                : 'hover:bg-white/[0.06] text-[#C6C8D8]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">
+                                {app.name}
+                              </div>
+                              <div className="text-[11px] text-[#8E91A8] truncate">
+                                {app.description}
+                              </div>
+                            </div>
+                            {chosen && (
+                              <Check className="w-3.5 h-3.5 text-[#A5A8FF] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {userApps.length > 0 && (
+                      <div
+                        className="pt-1.5"
+                        style={{ borderTop: '1px solid rgba(255,255,255,0.07)' }}
+                      >
+                        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.06em] text-[#8E91A8]">
+                          Community &amp; User-Created Apps
+                        </div>
+                        {userApps.map((app) => {
+                          const chosen = app.id === canvasAppId;
+                          return (
+                            <button
+                              key={app.id}
+                              type="button"
+                              onClick={() => {
+                                setCanvasAppId(app.id);
+                                setCanvasPickerOpen(false);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                                chosen
+                                  ? 'bg-[#6366F1]/20 text-white'
+                                  : 'hover:bg-white/[0.06] text-[#C6C8D8]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold truncate">
+                                  {app.name}{' '}
+                                  <span className="font-normal text-[#8E91A8]">
+                                    · {app.authorName}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-[#8E91A8] truncate">
+                                  {app.description}
+                                </div>
+                              </div>
+                              {chosen && (
+                                <Check className="w-3.5 h-3.5 text-[#A5A8FF] shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {onCreateCustomCanvasApp && (
+                      <div
+                        className="pt-1.5"
+                        style={{ borderTop: '1px solid rgba(255,255,255,0.07)' }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCanvasPickerOpen(false);
+                            setBuildingApp(true);
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg flex items-center gap-2 text-xs font-semibold text-[#A5A8FF] hover:bg-[#6366F1]/15 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Create Custom Canvas App</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* CATEGORY */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                Category
+              </label>
+              <div className="relative">
+                <select
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full appearance-none px-3.5 py-2.5 pr-9 rounded-xl text-sm bg-[#0E0F16] text-[#F5F6FA] border border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-[#6366F1] cursor-pointer"
+                >
+                  {server.categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[#8E91A8] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+
+            {/* ROOM NAME */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#8E91A8] mb-1.5">
+                Room Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="new-room"
+                className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-[#0E0F16] text-[#F5F6FA] placeholder-[#63667E] border border-white/[0.08] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+              />
+            </div>
+
+            {/* PRIVATE ROOM TOGGLE */}
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center shrink-0 text-[#C6C8D8]">
+                  <Lock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-[#F5F6FA] leading-tight">
+                    Private Room
+                  </div>
+                  <div className="text-[11.5px] text-[#8E91A8] leading-tight mt-0.5">
+                    Only invited members can see this room
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isPrivate}
+                aria-label="Private Room"
+                onClick={() => setIsPrivate((v) => !v)}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
+                  isPrivate ? 'bg-[#6366F1]' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    isPrivate ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* FOOTER ACTIONS */}
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#242535] hover:bg-[#2d2f42] text-[#F5F6FA] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!name.trim()}
+                className="py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#6366F1] hover:bg-[#5558E6] text-white disabled:opacity-45 transition-colors cursor-pointer"
+              >
+                Create Room
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
   );
 };
 
@@ -966,151 +1556,7 @@ export const PinnedMessagesModal: React.FC<{
 };
 
 /* ---------- User Profile Modal ---------- */
-export const UserProfileModal: React.FC<{
-  user: User;
-  isSelf: boolean;
-  onClose: () => void;
-  onMessage: (userId: string) => void;
-}> = ({ user, isSelf, onClose, onMessage }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]"
-    onMouseDown={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-  >
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="w-full max-w-[340px] rounded-2xl overflow-hidden shadow-2xl relative animate-in fade-in zoom-in-95 duration-150"
-      style={{
-        backgroundColor: '#111214',
-        border: '1px solid rgba(255,255,255,0.06)',
-        boxShadow: '0 16px 32px rgba(0,0,0,0.7)',
-      }}
-    >
-      {/* Banner */}
-      <div
-        className="h-28 w-full relative"
-        style={{
-          background: 'linear-gradient(135deg, #4F46E5 0%, #7C5CFF 50%, #E879A9 100%)',
-        }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close profile"
-          className="absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Body Container */}
-      <div className="px-4 pb-4 pt-0 relative bg-[#111214]">
-        {/* Avatar overlapping banner */}
-        <div className="flex items-end justify-between -mt-10 mb-3">
-          <div className="relative p-1 rounded-full bg-[#111214] shadow-2xl">
-            <Avatar
-              user={user}
-              size="md"
-              showStatus
-              statusBorderColor="#111214"
-            />
-          </div>
-          <div className="flex items-center gap-1.5">
-            {!isSelf && (
-              <button
-                type="button"
-                onClick={() => {
-                  onMessage(user.id);
-                  onClose();
-                }}
-                className="h-8 px-4 rounded-md bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-semibold shadow cursor-pointer"
-              >
-                Message
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* User Card Container */}
-        <div
-          className="rounded-xl p-3.5 space-y-3.5 text-xs"
-          style={{
-            backgroundColor: '#1E1F22',
-            border: '1px solid rgba(255,255,255,0.04)',
-          }}
-        >
-          {/* Display Name & Handle */}
-          <div>
-            <h2 className="font-display font-bold text-base text-white leading-tight">
-              {user.displayName}
-            </h2>
-            <div className="text-[11px] text-[#949BA4] font-medium mt-0.5">
-              @{user.username}
-            </div>
-          </div>
-
-          {/* Custom Status / Activity Bubble */}
-          <div
-            className="px-3 py-2 rounded-xl flex items-center gap-2.5"
-            style={{
-              backgroundColor: '#2B2D31',
-              border: '1px solid rgba(255,255,255,0.04)',
-            }}
-          >
-            <span className="text-sm">🎮</span>
-            <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-white truncate">Playing Pixel Arcade</div>
-              <div className="text-[10px] text-[#949BA4] truncate">Stage 4 Speedrun</div>
-            </div>
-          </div>
-
-          <div className="h-[1px] bg-white/[0.06]" />
-
-          {/* About Me */}
-          <div className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
-              About Me
-            </div>
-            <p className="text-[11px] text-[#DBDEE1] leading-relaxed">
-              {user.bio || user.customStatus || 'Huddle community member and creator.'}
-            </p>
-          </div>
-
-          {/* Roles Section */}
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
-              Roles
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <span className="px-2 py-0.5 rounded-md bg-[#2B2D31] text-[11px] font-medium text-[#DBDEE1] flex items-center gap-1.5 border border-white/5">
-                <span className="w-2 h-2 rounded-full bg-[#5865F2]" />
-                Community Member
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-[#2B2D31] text-[11px] font-medium text-[#DBDEE1] flex items-center gap-1.5 border border-white/5">
-                <span className="w-2 h-2 rounded-full bg-[#34D399]" />
-                Online
-              </span>
-            </div>
-          </div>
-
-          <div className="h-[1px] bg-white/[0.06]" />
-
-          {/* Member Since */}
-          <div className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
-              Huddle Member Since
-            </div>
-            <div className="text-[11px] text-[#DBDEE1] font-medium">
-              Jan 15, 2025
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-);
+export { UserProfileModal } from './UserProfileModal';
 
 /* ---------- Rename Folder Modal ---------- */
 export const RenameFolderModal: React.FC<{

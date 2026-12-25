@@ -26,8 +26,14 @@ interface ServerRailProps {
   onMoveServerIntoFolder?: (serverId: string, targetFolderId: string) => void;
   discoverActive?: boolean;
   onOpenDiscover?: () => void;
+  feedActive?: boolean;
+  onOpenFeed?: () => void;
   watchActive?: boolean;
   onOpenWatch?: () => void;
+  onOpenServerInNewTab?: (id: string | 'home') => void;
+  onOpenDiscoverInNewTab?: () => void;
+  onOpenFeedInNewTab?: () => void;
+  onOpenWatchInNewTab?: () => void;
 }
 
 const makeKey = (type: 'server' | 'folder', id: string) => `${type}:${id}`;
@@ -49,14 +55,21 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   onMoveServerIntoFolder,
   discoverActive,
   onOpenDiscover,
+  feedActive,
+  onOpenFeed,
   watchActive,
   onOpenWatch,
+  onOpenServerInNewTab,
+  onOpenDiscoverInNewTab,
+  onOpenFeedInNewTab,
+  onOpenWatchInNewTab,
 }) => {
   const [failedIcons, setFailedIcons] = useState<Record<string, boolean>>({});
   const [draggedKey, setDraggedKey] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 
-  const isHomeActive = activeServerId === 'home';
+  const isOverlayViewActive = Boolean(discoverActive || feedActive || watchActive);
+  const isHomeActive = activeServerId === 'home' && !isOverlayViewActive;
 
   const serverMap = new Map(servers.map((s) => [s.id, s]));
   const folderMap = new Map(serverFolders.map((f) => [f.id, f]));
@@ -223,7 +236,20 @@ export const ServerRail: React.FC<ServerRailProps> = ({
         )}
 
         <button
-          onClick={() => onSelectServer(server.id)}
+          onClick={(e) => {
+            if ((e.metaKey || e.ctrlKey) && onOpenServerInNewTab) {
+              e.preventDefault();
+              onOpenServerInNewTab(server.id);
+              return;
+            }
+            onSelectServer(server.id);
+          }}
+          onAuxClick={(e) => {
+            if (e.button === 1 && onOpenServerInNewTab) {
+              e.preventDefault();
+              onOpenServerInNewTab(server.id);
+            }
+          }}
           onContextMenu={(e) => onServerContextMenu?.(e, server)}
           title={server.name}
           aria-label={server.name}
@@ -466,7 +492,20 @@ export const ServerRail: React.FC<ServerRailProps> = ({
             }`}
           />
           <button
-            onClick={() => onSelectServer('home')}
+            onClick={(e) => {
+              if ((e.metaKey || e.ctrlKey) && onOpenServerInNewTab) {
+                e.preventDefault();
+                onOpenServerInNewTab('home');
+                return;
+              }
+              onSelectServer('home');
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1 && onOpenServerInNewTab) {
+                e.preventDefault();
+                onOpenServerInNewTab('home');
+              }
+            }}
             title="Direct Messages — huddleapp.com"
             aria-label="Direct Messages"
             className={`relative w-12 h-12 flex items-center justify-center transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
@@ -535,7 +574,20 @@ export const ServerRail: React.FC<ServerRailProps> = ({
         >
           <button
             type="button"
-            onClick={onOpenDiscover}
+            onClick={(e) => {
+              if ((e.metaKey || e.ctrlKey) && onOpenDiscoverInNewTab) {
+                e.preventDefault();
+                onOpenDiscoverInNewTab();
+                return;
+              }
+              onOpenDiscover?.();
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1 && onOpenDiscoverInNewTab) {
+                e.preventDefault();
+                onOpenDiscoverInNewTab();
+              }
+            }}
             title="Discovery"
             aria-label="Discovery"
             className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
@@ -548,15 +600,46 @@ export const ServerRail: React.FC<ServerRailProps> = ({
           </button>
           <button
             type="button"
+            onClick={(e) => {
+              if ((e.metaKey || e.ctrlKey) && onOpenFeedInNewTab) {
+                e.preventDefault();
+                onOpenFeedInNewTab();
+                return;
+              }
+              onOpenFeed?.();
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1 && onOpenFeedInNewTab) {
+                e.preventDefault();
+                onOpenFeedInNewTab();
+              }
+            }}
             title="Global Feed"
             aria-label="Global Feed"
-            className="w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer text-[var(--hd-text-secondary)] hover:text-[var(--hd-text-primary)] hover:bg-[var(--hd-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
+              feedActive
+                ? 'bg-[#6366F1] text-white'
+                : 'text-[var(--hd-text-secondary)] hover:text-[var(--hd-text-primary)] hover:bg-[var(--hd-surface-hover)]'
+            }`}
           >
             <Newspaper className="w-[18px] h-[18px]" strokeWidth={1.75} />
           </button>
           <button
             type="button"
-            onClick={onOpenWatch}
+            onClick={(e) => {
+              if ((e.metaKey || e.ctrlKey) && onOpenWatchInNewTab) {
+                e.preventDefault();
+                onOpenWatchInNewTab();
+                return;
+              }
+              onOpenWatch?.();
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1 && onOpenWatchInNewTab) {
+                e.preventDefault();
+                onOpenWatchInNewTab();
+              }
+            }}
             title="Watch"
             aria-label="Watch"
             className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${

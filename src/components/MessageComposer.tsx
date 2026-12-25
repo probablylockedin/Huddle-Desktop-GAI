@@ -7,6 +7,8 @@ interface MessageComposerProps {
   placeholder: string;
   replyTo: Message | null;
   replyAuthor?: User;
+  initialText?: string;
+  onTextChange?: (text: string) => void;
   onCancelReply: () => void;
   onSend: (content: string, attachments?: Attachment[]) => void;
 }
@@ -22,10 +24,12 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   placeholder,
   replyTo,
   replyAuthor,
+  initialText = '',
+  onTextChange,
   onCancelReply,
   onSend,
 }) => {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -33,10 +37,15 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
   const showSlashMenu = text.startsWith('/') && !text.includes(' ');
 
+  const updateText = (next: string) => {
+    setText(next);
+    onTextChange?.(next);
+  };
+
   const handleSubmit = () => {
     if (!text.trim() && attachments.length === 0) return;
     onSend(text, attachments.length > 0 ? attachments : undefined);
-    setText('');
+    updateText('');
     setAttachments([]);
     setEmojiOpen(false);
     if (textareaRef.current) {
@@ -77,7 +86,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             <button
               key={s.cmd}
               onClick={() => {
-                setText(s.cmd === '/me' ? '/me ' : s.cmd);
+                updateText(s.cmd === '/me' ? '/me ' : s.cmd);
                 textareaRef.current?.focus();
               }}
               className="w-full px-3 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[var(--hd-surface-active)] transition-colors cursor-pointer"
@@ -186,7 +195,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           rows={1}
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
+            updateText(e.target.value);
             e.target.style.height = 'auto';
             e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
           }}
@@ -224,7 +233,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                 <button
                   key={em}
                   onClick={() => {
-                    setText((t) => t + em);
+                    updateText(text + em);
                     setEmojiOpen(false);
                     textareaRef.current?.focus();
                   }}

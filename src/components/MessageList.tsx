@@ -30,6 +30,9 @@ interface MessageListProps {
   onToggleReaction: (messageId: string, emoji: string) => void;
   onSelectUser: (user: User) => void;
   onMessageContextMenu?: (e: React.MouseEvent, message: Message, startEdit: () => void) => void;
+  tabKey?: string;
+  initialScrollTop?: number;
+  onScrollChange?: (scrollTop: number) => void;
 }
 
 function formatDayLabel(iso: string): string {
@@ -103,8 +106,14 @@ export const MessageList: React.FC<MessageListProps> = ({
   onToggleReaction,
   onSelectUser,
   onMessageContextMenu,
+  tabKey,
+  initialScrollTop,
+  onScrollChange,
 }) => {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const prevLengthRef = useRef(messages.length);
+  const prevTabRef = useRef<string | undefined>(tabKey);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [pickerForId, setPickerForId] = useState<string | null>(null);
@@ -121,10 +130,38 @@ export const MessageList: React.FC<MessageListProps> = ({
     : messages;
 
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const isTabSwitch = prevTabRef.current !== tabKey;
+    prevTabRef.current = tabKey;
+
+    if (isTabSwitch || initialScrollTop !== undefined) {
+      if (isTabSwitch && initialScrollTop !== undefined) {
+        window.requestAnimationFrame(() => {
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollTop = initialScrollTop;
+          }
+        });
+        prevLengthRef.current = messages.length;
+        return;
+      }
     }
-  }, [messages.length, targetName, searchQuery]);
+
+    if (!searchQuery.trim() && (messages.length > prevLengthRef.current || initialScrollTop === undefined)) {
+      bottomRef.current?.scrollIntoView({ behavior: isTabSwitch ? 'auto' : 'smooth' });
+    }
+    prevLengthRef.current = messages.length;
+  }, [messages.length, targetName, searchQuery, tabKey, initialScrollTop]);
+
+  useEffect(() => {
+    if (initialScrollTop === undefined) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = initialScrollTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [tabKey]);
 
   const startEdit = (msg: Message) => {
     setEditingId(msg.id);
@@ -140,7 +177,11 @@ export const MessageList: React.FC<MessageListProps> = ({
   const msgMap = new Map(messages.map((m) => [m.id, m]));
 
   return (
-    <div className="flex-1 overflow-y-auto hd-scroll px-4 pt-6 pb-4">
+    <div
+      ref={scrollContainerRef}
+      onScroll={(e) => onScrollChange?.(e.currentTarget.scrollTop)}
+      className="flex-1 overflow-y-auto hd-scroll px-4 pt-6 pb-4"
+    >
       {/* Welcome Banner at top of channel / DM */}
       {!searchQuery.trim() && (
         <div

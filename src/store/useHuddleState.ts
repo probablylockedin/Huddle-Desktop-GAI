@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Attachment,
+  CanvasAppDefinition,
+  CanvasChannelState,
   ChannelType,
+  FeedLiveAnnouncement,
+  FeedPoll,
+  FeedPost,
+  FeedPostAttachment,
+  FeedSharedMessage,
+  FeedSharedVideo,
+  ForumTemplateId,
   HuddleState,
   Message,
   RailItem,
@@ -10,6 +19,7 @@ import {
   UserStatus,
 } from '../types/huddle';
 import { INITIAL_HUDDLE_STATE } from '../data/seedData';
+import { BUILTIN_CANVAS_APPS, FORUM_TEMPLATES, createInitialCanvasState } from '../data/roomTemplates';
 import { DiscoverServer } from '../data/discoverServers';
 
 const STORAGE_KEY = 'huddle_desktop_state_v1';
@@ -37,12 +47,86 @@ function loadInitialState(): HuddleState {
             ...mergedFolders.map((f): RailItem => ({ type: 'folder', id: f.id })),
           ];
 
+    const mergedUsers: typeof INITIAL_HUDDLE_STATE.users = { ...INITIAL_HUDDLE_STATE.users };
+    if (parsed.users) {
+      for (const [id, u] of Object.entries(parsed.users)) {
+        mergedUsers[id] = {
+          ...(INITIAL_HUDDLE_STATE.users[id] || {}),
+          ...u,
+        };
+      }
+    }
+
+    const mergedCurrentUser = {
+      ...INITIAL_HUDDLE_STATE.currentUser,
+      ...(parsed.currentUser || {}),
+    };
+    mergedUsers[mergedCurrentUser.id] = mergedCurrentUser;
+
+    let mergedChannels = parsed.channels || INITIAL_HUDDLE_STATE.channels;
+    const hasHuddleServer = mergedServers.some((s) => s.id === 'srv-huddle');
+    if (hasHuddleServer) {
+      const existingIds = new Set(mergedChannels.map((c) => c.id));
+      const missingShowcase = INITIAL_HUDDLE_STATE.channels.filter(
+        (c) =>
+          (c.id === 'ch-forum-suggestions' ||
+            c.id === 'ch-canvas-polls' ||
+            c.id === 'ch-stage-townhall') &&
+          !existingIds.has(c.id)
+      );
+      if (missingShowcase.length > 0) {
+        mergedChannels = [...mergedChannels, ...missingShowcase];
+      }
+    }
+
+    const mergedCanvasApps = (() => {
+      const existingApps = Array.isArray(parsed.canvasApps) ? parsed.canvasApps : [];
+      const seen = new Set(existingApps.map((a) => a.id));
+      const missingBuiltins = BUILTIN_CANVAS_APPS.filter((a) => !seen.has(a.id));
+      return [...missingBuiltins, ...existingApps];
+    })();
+
     return {
       ...INITIAL_HUDDLE_STATE,
       ...parsed,
+      currentUser: mergedCurrentUser,
+      users: mergedUsers,
       servers: mergedServers,
+      channels: mergedChannels,
       serverFolders: mergedFolders,
       railOrder: mergedOrder,
+      friendIds: Array.isArray(parsed.friendIds)
+        ? parsed.friendIds
+        : INITIAL_HUDDLE_STATE.friendIds,
+      userNotes: parsed.userNotes || INITIAL_HUDDLE_STATE.userNotes,
+      feedPosts:
+        Array.isArray(parsed.feedPosts) && parsed.feedPosts.length > 0
+          ? parsed.feedPosts.map((p) => ({
+              ...p,
+              likedBy: Array.isArray(p.likedBy) ? p.likedBy : [],
+              repostedBy: Array.isArray(p.repostedBy) ? p.repostedBy : [],
+              bookmarkedBy: Array.isArray(p.bookmarkedBy) ? p.bookmarkedBy : [],
+            }))
+          : INITIAL_HUDDLE_STATE.feedPosts,
+      feedFollowingIds: Array.isArray(parsed.feedFollowingIds)
+        ? parsed.feedFollowingIds
+        : INITIAL_HUDDLE_STATE.feedFollowingIds,
+      feedNotifications: Array.isArray(parsed.feedNotifications)
+        ? parsed.feedNotifications
+        : INITIAL_HUDDLE_STATE.feedNotifications,
+      forumPosts:
+        Array.isArray(parsed.forumPosts) && parsed.forumPosts.length > 0
+          ? parsed.forumPosts
+          : INITIAL_HUDDLE_STATE.forumPosts,
+      canvasApps: mergedCanvasApps,
+      canvasStates: {
+        ...INITIAL_HUDDLE_STATE.canvasStates,
+        ...(parsed.canvasStates || {}),
+      },
+      stageStates: {
+        ...INITIAL_HUDDLE_STATE.stageStates,
+        ...(parsed.stageStates || {}),
+      },
       settings: {
         ...INITIAL_HUDDLE_STATE.settings,
         ...(parsed.settings || {}),
@@ -492,32 +576,88 @@ export function useHuddleState() {
   }, []);
 
   const createChannel = useCallback(
-    (serverId: string, categoryId: string, name: string, type: ChannelType, topic?: string) => {
+    (
+      serverId: string,
+      categoryId: string,
+      name: string,
+      type: ChannelType,
+      topic?: string,
+      options?: {
+        isPrivate?: boolean;
+        forumTemplate?: ForumTemplateId;
+        canvasAppId?: string;
+      }
+    ) => {
       const slug = name
         .trim()
         .toLowerCase()
         .replace(/\s+/g, '-')
         .replace(/[^a-z0-9-_]/g, '');
-      if (!slug) return;
-      const finalName = type === 'voice' ? name.trim() : slug;
+      const trimmed = name.trim();
+      if (!trimmed && !slug) return;
+      const finalName = type === 'voice' || type === 'stage' ? trimmed : slug || trimmed;
       const id = `ch-${Date.now()}`;
-      setState((prev) => ({
-        ...prev,
-        channels: [
-          ...prev.channels,
-          {
-            id,
-            serverId,
-            categoryId,
-            name: finalName,
-            type,
-            topic: topic?.trim() || undefined,
-            voiceUserIds: type === 'voice' ? [] : undefined,
-          },
-        ],
-        messages: type === 'voice' ? prev.messages : { ...prev.messages, [id]: [] },
-        activeChannelId: type === 'voice' ? prev.activeChannelId : id,
-      }));
+
+      setState((prev) => {
+        const template =
+          type === 'forum'
+            ? FORUM_TEMPLATES.find((t) => t.id === (options?.forumTemplate || 'blank')) ||
+              FORUM_TEMPLATES[0]
+            : undefined;
+        const selectedApp =
+          type === 'canvas'
+            ? prev.canvasApps.find((a) => a.id === (options?.canvasAppId || 'app-polls')) ||
+              prev.canvasApps[0]
+            : undefined;
+
+        const nextCanvasStates =
+          type === 'canvas'
+            ? {
+                ...prev.canvasStates,
+                [id]: createInitialCanvasState(selectedApp, prev.currentUser.id, finalName),
+              }
+            : prev.canvasStates;
+
+        const nextStageStates =
+          type === 'stage'
+            ? {
+                ...prev.stageStates,
+                [id]: {
+                  speakerIds: [prev.currentUser.id],
+                  raisedHandIds: [],
+                  audienceIds: ['user-alex', 'user-maya'],
+                  liveTopic: topic?.trim() || finalName,
+                },
+              }
+            : prev.stageStates;
+
+        const needsChatStore = type === 'text' || type === 'announcement';
+
+        return {
+          ...prev,
+          channels: [
+            ...prev.channels,
+            {
+              id,
+              serverId,
+              categoryId,
+              name: finalName,
+              type,
+              topic: topic?.trim() || template?.subtitle || undefined,
+              isPrivate: Boolean(options?.isPrivate),
+              forumTemplate: template?.id,
+              forumTags: template?.defaultTags,
+              forumGuidelines: template?.guidelines,
+              canvasAppId: selectedApp?.id,
+              voiceUserIds: type === 'voice' ? [] : undefined,
+            },
+          ],
+          messages: needsChatStore ? { ...prev.messages, [id]: [] } : prev.messages,
+          canvasStates: nextCanvasStates,
+          stageStates: nextStageStates,
+          activeChannelId: type === 'voice' ? prev.activeChannelId : id,
+        };
+      });
     },
     []
   );
@@ -623,10 +763,18 @@ export function useHuddleState() {
   }, []);
 
   const acceptFriendRequest = useCallback((requestId: string) => {
-    setState((prev) => ({
-      ...prev,
-      friendRequests: prev.friendRequests.filter((r) => r.id !== requestId),
-    }));
+    setState((prev) => {
+      const req = prev.friendRequests.find((r) => r.id === requestId);
+      const nextFriendIds =
+        req && !prev.friendIds.includes(req.userId)
+          ? [...prev.friendIds, req.userId]
+          : prev.friendIds;
+      return {
+        ...prev,
+        friendIds: nextFriendIds,
+        friendRequests: prev.friendRequests.filter((r) => r.id !== requestId),
+      };
+    });
   }, []);
 
   const sendFriendRequest = useCallback((username: string) => {
@@ -638,8 +786,13 @@ export function useHuddleState() {
     if (!found) {
       return { ok: false, message: `No user found with handle "@${clean}". Try @elenaross or @noahkim.` };
     }
+    if (state.friendIds.includes(found.id)) {
+      return { ok: false, message: `You are already friends with @${found.username}.` };
+    }
     setState((prev) => {
-      if (prev.friendRequests.some((r) => r.userId === found.id)) return prev;
+      if (prev.friendRequests.some((r) => r.userId === found.id) || prev.friendIds.includes(found.id)) {
+        return prev;
+      }
       return {
         ...prev,
         friendRequests: [
@@ -649,7 +802,15 @@ export function useHuddleState() {
       };
     });
     return { ok: true, message: `Friend request sent to @${found.username}.` };
-  }, [state.users, state.currentUser.id]);
+  }, [state.users, state.currentUser.id, state.friendIds]);
+
+  const removeFriend = useCallback((userId: string) => {
+    setState((prev) => ({
+      ...prev,
+      friendIds: prev.friendIds.filter((id) => id !== userId),
+      friendRequests: prev.friendRequests.filter((r) => r.userId !== userId),
+    }));
+  }, []);
 
   const markServerRead = useCallback((serverId: string) => {
     setState((prev) => ({
@@ -918,6 +1079,398 @@ export function useHuddleState() {
     []
   );
 
+  const updateUserNote = useCallback((userId: string, note: string) => {
+    setState((prev) => ({
+      ...prev,
+      userNotes: {
+        ...prev.userNotes,
+        [userId]: note,
+      },
+    }));
+  }, []);
+
+  const createFeedPost = useCallback(
+    (input: {
+      content: string;
+      replyToPostId?: string;
+      quotePostId?: string;
+      poll?: FeedPoll;
+      sharedMessage?: FeedSharedMessage;
+      sharedVideo?: FeedSharedVideo;
+      liveAnnouncement?: FeedLiveAnnouncement;
+      images?: FeedPostAttachment[];
+    }) => {
+      const trimmed = input.content.trim();
+      if (
+        !trimmed &&
+        !input.poll &&
+        !input.sharedMessage &&
+        !input.sharedVideo &&
+        !input.liveAnnouncement &&
+        !input.quotePostId &&
+        (!input.images || input.images.length === 0)
+      ) {
+        return;
+      }
+
+      setState((prev) => {
+        const newPost: FeedPost = {
+          id: `fp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          authorId: prev.currentUser.id,
+          content: trimmed,
+          timestamp: new Date().toISOString(),
+          likedBy: [],
+          repostedBy: [],
+          bookmarkedBy: [],
+          replyToPostId: input.replyToPostId,
+          quotePostId: input.quotePostId,
+          poll: input.poll,
+          sharedMessage: input.sharedMessage,
+          sharedVideo: input.sharedVideo,
+          liveAnnouncement: input.liveAnnouncement,
+          images: input.images,
+        };
+        return {
+          ...prev,
+          feedPosts: [newPost, ...prev.feedPosts],
+        };
+      });
+    },
+    []
+  );
+
+  const deleteFeedPost = useCallback((postId: string) => {
+    setState((prev) => ({
+      ...prev,
+      feedPosts: prev.feedPosts.filter((p) => p.id !== postId && p.replyToPostId !== postId),
+    }));
+  }, []);
+
+  const toggleFeedLike = useCallback((postId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      return {
+        ...prev,
+        feedPosts: prev.feedPosts.map((p) => {
+          if (p.id !== postId) return p;
+          const liked = p.likedBy.includes(uid);
+          return {
+            ...p,
+            likedBy: liked ? p.likedBy.filter((id) => id !== uid) : [...p.likedBy, uid],
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const toggleFeedRepost = useCallback((postId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      return {
+        ...prev,
+        feedPosts: prev.feedPosts.map((p) => {
+          if (p.id !== postId) return p;
+          const reposted = p.repostedBy.includes(uid);
+          return {
+            ...p,
+            repostedBy: reposted ? p.repostedBy.filter((id) => id !== uid) : [...p.repostedBy, uid],
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const toggleFeedBookmark = useCallback((postId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      return {
+        ...prev,
+        feedPosts: prev.feedPosts.map((p) => {
+          if (p.id !== postId) return p;
+          const bookmarked = p.bookmarkedBy.includes(uid);
+          return {
+            ...p,
+            bookmarkedBy: bookmarked
+              ? p.bookmarkedBy.filter((id) => id !== uid)
+              : [...p.bookmarkedBy, uid],
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const voteFeedPoll = useCallback((postId: string, optionId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      return {
+        ...prev,
+        feedPosts: prev.feedPosts.map((p) => {
+          if (p.id !== postId || !p.poll) return p;
+          return {
+            ...p,
+            poll: {
+              ...p.poll,
+              options: p.poll.options.map((opt) => {
+                const withoutUser = opt.voterIds.filter((id) => id !== uid);
+                return opt.id === optionId
+                  ? { ...opt, voterIds: [...withoutUser, uid] }
+                  : { ...opt, voterIds: withoutUser };
+              }),
+            },
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const toggleFeedFollow = useCallback((userId: string) => {
+    setState((prev) => {
+      if (userId === prev.currentUser.id) return prev;
+      const exists = prev.feedFollowingIds.includes(userId);
+      return {
+        ...prev,
+        feedFollowingIds: exists
+          ? prev.feedFollowingIds.filter((id) => id !== userId)
+          : [...prev.feedFollowingIds, userId],
+      };
+    });
+  }, []);
+
+  const markFeedNotificationsRead = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      feedNotifications: prev.feedNotifications.map((n) => ({ ...n, read: true })),
+    }));
+  }, []);
+
+  /* ---------- Forum Actions ---------- */
+  const createForumPost = useCallback(
+    (channelId: string, title: string, content: string, tags: string[]) => {
+      const cleanTitle = title.trim();
+      const cleanBody = content.trim();
+      if (!cleanTitle || !cleanBody) return;
+      setState((prev) => ({
+        ...prev,
+        forumPosts: [
+          {
+            id: `forum-p-${Date.now()}`,
+            channelId,
+            authorId: prev.currentUser.id,
+            title: cleanTitle,
+            content: cleanBody,
+            tags,
+            timestamp: new Date().toISOString(),
+            upvoterIds: [prev.currentUser.id],
+            replies: [],
+          },
+          ...prev.forumPosts,
+        ],
+      }));
+    },
+    []
+  );
+
+  const replyForumPost = useCallback((postId: string, content: string) => {
+    const clean = content.trim();
+    if (!clean) return;
+    setState((prev) => ({
+      ...prev,
+      forumPosts: prev.forumPosts.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              replies: [
+                ...p.replies,
+                {
+                  id: `fr-${Date.now()}`,
+                  authorId: prev.currentUser.id,
+                  content: clean,
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+            }
+          : p
+      ),
+    }));
+  }, []);
+
+  const toggleForumUpvote = useCallback((postId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      return {
+        ...prev,
+        forumPosts: prev.forumPosts.map((p) => {
+          if (p.id !== postId) return p;
+          const has = p.upvoterIds.includes(uid);
+          return {
+            ...p,
+            upvoterIds: has ? p.upvoterIds.filter((id) => id !== uid) : [...p.upvoterIds, uid],
+          };
+        }),
+      };
+    });
+  }, []);
+
+  const toggleForumSolved = useCallback((postId: string) => {
+    setState((prev) => ({
+      ...prev,
+      forumPosts: prev.forumPosts.map((p) =>
+        p.id === postId ? { ...p, solved: !p.solved } : p
+      ),
+    }));
+  }, []);
+
+  const toggleForumPinned = useCallback((postId: string) => {
+    setState((prev) => ({
+      ...prev,
+      forumPosts: prev.forumPosts.map((p) =>
+        p.id === postId ? { ...p, pinned: !p.pinned } : p
+      ),
+    }));
+  }, []);
+
+  const addForumTag = useCallback((channelId: string, tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    setState((prev) => ({
+      ...prev,
+      channels: prev.channels.map((c) => {
+        if (c.id !== channelId) return c;
+        const existing = c.forumTags || [];
+        if (existing.some((t) => t.toLowerCase() === clean.toLowerCase())) return c;
+        return { ...c, forumTags: [...existing, clean] };
+      }),
+    }));
+  }, []);
+
+  /* ---------- Canvas Actions ---------- */
+  const createCustomCanvasApp = useCallback(
+    (app: Omit<CanvasAppDefinition, 'id' | 'authorType' | 'authorName'>) => {
+      const id = `user-app-${Date.now()}`;
+      setState((prev) => ({
+        ...prev,
+        canvasApps: [
+          ...prev.canvasApps,
+          {
+            ...app,
+            id,
+            authorType: 'user',
+            authorName: `@${prev.currentUser.username}`,
+          },
+        ],
+      }));
+      return id;
+    },
+    []
+  );
+
+  const updateCanvasState = useCallback(
+    (channelId: string, updater: (prev: CanvasChannelState) => CanvasChannelState) => {
+      setState((prev) => {
+        const ch = prev.channels.find((c) => c.id === channelId);
+        const app = prev.canvasApps.find((a) => a.id === ch?.canvasAppId);
+        const current =
+          prev.canvasStates[channelId] ||
+          createInitialCanvasState(app, prev.currentUser.id, ch?.name);
+        return {
+          ...prev,
+          canvasStates: {
+            ...prev.canvasStates,
+            [channelId]: updater(current),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const switchChannelCanvasApp = useCallback((channelId: string, canvasAppId: string) => {
+    setState((prev) => {
+      const ch = prev.channels.find((c) => c.id === channelId);
+      const app = prev.canvasApps.find((a) => a.id === canvasAppId);
+      return {
+        ...prev,
+        channels: prev.channels.map((c) =>
+          c.id === channelId ? { ...c, canvasAppId } : c
+        ),
+        canvasStates: {
+          ...prev.canvasStates,
+          [channelId]: createInitialCanvasState(app, prev.currentUser.id, ch?.name),
+        },
+      };
+    });
+  }, []);
+
+  /* ---------- Stage Actions ---------- */
+  const toggleStageRaiseHand = useCallback((channelId: string) => {
+    setState((prev) => {
+      const uid = prev.currentUser.id;
+      const cur = prev.stageStates[channelId] || {
+        speakerIds: ['user-alex'],
+        raisedHandIds: [],
+        audienceIds: [uid],
+      };
+      const raised = cur.raisedHandIds.includes(uid);
+      return {
+        ...prev,
+        stageStates: {
+          ...prev.stageStates,
+          [channelId]: {
+            ...cur,
+            raisedHandIds: raised
+              ? cur.raisedHandIds.filter((id) => id !== uid)
+              : [...cur.raisedHandIds, uid],
+          },
+        },
+      };
+    });
+  }, []);
+
+  const toggleStageSpeaker = useCallback((channelId: string, userId?: string) => {
+    setState((prev) => {
+      const uid = userId || prev.currentUser.id;
+      const cur = prev.stageStates[channelId] || {
+        speakerIds: ['user-alex'],
+        raisedHandIds: [],
+        audienceIds: [],
+      };
+      const isSpeaker = cur.speakerIds.includes(uid);
+      return {
+        ...prev,
+        stageStates: {
+          ...prev.stageStates,
+          [channelId]: {
+            ...cur,
+            speakerIds: isSpeaker
+              ? cur.speakerIds.filter((id) => id !== uid)
+              : [...cur.speakerIds, uid],
+            raisedHandIds: cur.raisedHandIds.filter((id) => id !== uid),
+            audienceIds: isSpeaker
+              ? Array.from(new Set([...cur.audienceIds, uid]))
+              : cur.audienceIds.filter((id) => id !== uid),
+          },
+        },
+      };
+    });
+  }, []);
+
+  const updateStageTopic = useCallback((channelId: string, liveTopic: string) => {
+    setState((prev) => {
+      const cur = prev.stageStates[channelId] || {
+        speakerIds: [prev.currentUser.id],
+        raisedHandIds: [],
+        audienceIds: [],
+      };
+      return {
+        ...prev,
+        stageStates: {
+          ...prev.stageStates,
+          [channelId]: { ...cur, liveTopic },
+        },
+      };
+    });
+  }, []);
+
   const resetDemoData = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     setState(INITIAL_HUDDLE_STATE);
@@ -948,6 +1501,7 @@ export function useHuddleState() {
     updateSettings,
     acceptFriendRequest,
     sendFriendRequest,
+    removeFriend,
     markServerRead,
     markChannelRead,
     markDmRead,
@@ -962,6 +1516,27 @@ export function useHuddleState() {
     removeServerFromFolder,
     reorderRailItem,
     joinDiscoverServer,
+    updateUserNote,
+    createFeedPost,
+    deleteFeedPost,
+    toggleFeedLike,
+    toggleFeedRepost,
+    toggleFeedBookmark,
+    voteFeedPoll,
+    toggleFeedFollow,
+    markFeedNotificationsRead,
+    createForumPost,
+    replyForumPost,
+    toggleForumUpvote,
+    toggleForumSolved,
+    toggleForumPinned,
+    addForumTag,
+    createCustomCanvasApp,
+    updateCanvasState,
+    switchChannelCanvasApp,
+    toggleStageRaiseHand,
+    toggleStageSpeaker,
+    updateStageTopic,
     resetDemoData,
   };
 }

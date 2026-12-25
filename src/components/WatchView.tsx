@@ -25,7 +25,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { User } from '../types/huddle';
+import { User, WatchTabSnapshot } from '../types/huddle';
 import { Avatar } from './Avatar';
 import { LiveStreamTheater } from './LiveStreamTheater';
 import { LiveBrowseTab } from './LiveBrowseTab';
@@ -105,33 +105,58 @@ const CATEGORY_THUMBS: Record<Exclude<WatchCategory, 'All'>, string> = {
 interface WatchViewProps {
   currentUser: User;
   onClose: () => void;
+  initialVideoId?: string | null;
+  initialLiveId?: string | null;
+  initialState?: WatchTabSnapshot;
+  onStateChange?: (state: WatchTabSnapshot) => void;
+  suspendEscape?: boolean;
 }
 
 export const WatchView: React.FC<WatchViewProps> = ({
   currentUser,
   onClose,
+  initialVideoId,
+  initialLiveId,
+  initialState,
+  onStateChange,
+  suspendEscape = false,
 }) => {
   const currentUserName = currentUser.displayName;
   const currentUserInitials = currentUser.initials;
 
-  const [activeTab, setActiveTab] = useState<WatchTab>('home');
-  const [activeCategory, setActiveCategory] = useState<WatchCategory>('All');
+  const [activeTab, setActiveTab] = useState<WatchTab>(() =>
+    initialLiveId ? 'live' : initialState?.activeTab || 'home'
+  );
+  const [activeCategory, setActiveCategory] = useState<WatchCategory>(
+    initialState?.activeCategory || 'All'
+  );
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
-  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(
+    initialState?.selectedChannel ?? null
+  );
+  const [searchQuery, setSearchQuery] = useState(initialState?.searchQuery || '');
   const [watchState, setWatchState] = useState<StoredWatchState>(loadWatchState);
 
   // Video player state
-  const [playingVideo, setPlayingVideo] = useState<WatchVideo | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<WatchVideo | null>(() => {
+    const vidId = initialVideoId || (!initialLiveId ? initialState?.playingVideoId : null);
+    if (!vidId) return null;
+    const all = [...loadWatchState().uploadedVideos, ...SEEDED_VIDEOS];
+    return all.find((v) => v.id === vidId) || null;
+  });
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
-  const [progressSec, setProgressSec] = useState(0);
+  const [progressSec, setProgressSec] = useState(initialState?.progressSec || 0);
   const [commentDraft, setCommentDraft] = useState('');
-  const [shortIndex, setShortIndex] = useState(0);
+  const [shortIndex, setShortIndex] = useState(initialState?.shortIndex || 0);
 
   // Live streaming state
   const [userLiveStream, setUserLiveStream] = useState<LiveStream | null>(null);
-  const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
+  const [activeStreamId, setActiveStreamId] = useState<string | null>(() => {
+    const streamId = initialLiveId || (!initialVideoId ? initialState?.activeStreamId : null);
+    if (!streamId) return null;
+    return SEEDED_LIVE_STREAMS.some((s) => s.id === streamId) ? streamId : null;
+  });
   const [liveChats, setLiveChats] = useState<Record<string, LiveChatMessage[]>>(INITIAL_LIVE_CHAT);
   const [streamElapsedSec, setStreamElapsedSec] = useState(0);
   const [viewerDelta, setViewerDelta] = useState(0);
@@ -153,6 +178,41 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   const [toast, setToast] = useState<string | null>(null);
   const mainScrollRef = useRef<HTMLDivElement>(null);
+  const scrollTopRef = useRef<number>(initialState?.scrollTop || 0);
+
+  useEffect(() => {
+    if (initialState?.scrollTop) {
+      const raf = window.requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = initialState.scrollTop;
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, []);
+
+  useEffect(() => {
+    onStateChange?.({
+      activeTab,
+      activeCategory,
+      selectedChannel,
+      playingVideoId: playingVideo?.id || null,
+      activeStreamId,
+      searchQuery,
+      shortIndex,
+      progressSec,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [
+    activeTab,
+    activeCategory,
+    selectedChannel,
+    playingVideo?.id,
+    activeStreamId,
+    searchQuery,
+    shortIndex,
+    progressSec,
+  ]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -183,6 +243,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   );
 
   useEffect(() => {
+    if (suspendEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (goLiveOpen) setGoLiveOpen(false);
@@ -194,7 +255,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goLiveOpen, uploadOpen, activeStreamId, playingVideo, onClose]);
+  }, [suspendEscape, goLiveOpen, uploadOpen, activeStreamId, playingVideo, onClose]);
 
   // Simulated video playback ticker
   useEffect(() => {
@@ -686,7 +747,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
+      className="absolute inset-0 z-30 flex flex-col overflow-hidden"
       style={{
         backgroundColor: '#191A26',
         color: '#F5F6FA',
@@ -1010,6 +1071,21 @@ export const WatchView: React.FC<WatchViewProps> = ({
         {/* Right Scrollable Main Area */}
         <div
           ref={mainScrollRef}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            scrollTopRef.current = top;
+            onStateChange?.({
+              activeTab,
+              activeCategory,
+              selectedChannel,
+              playingVideoId: playingVideo?.id || null,
+              activeStreamId,
+              searchQuery,
+              shortIndex,
+              progressSec,
+              scrollTop: top,
+            });
+          }}
           className={`flex-1 min-w-0 ${
             activeStream || (activeTab === 'shorts' && !playingVideo)
               ? 'overflow-hidden'

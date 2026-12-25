@@ -6,8 +6,11 @@ import {
   Hash,
   Headphones,
   HeadphoneOff,
+  LayoutGrid,
+  Lock,
   LogOut,
   Megaphone,
+  MessagesSquare,
   Mic,
   MicOff,
   MonitorUp,
@@ -61,6 +64,11 @@ interface ChannelSidebarProps {
   onChannelContextMenu?: (e: React.MouseEvent, channel: Channel) => void;
   discoverActive?: boolean;
   onOpenDiscover?: () => void;
+  onOpenSelfProfile?: () => void;
+  onOpenChannelInNewTab?: (serverId: string, channelId: string) => void;
+  onOpenDmInNewTab?: (dmId: string) => void;
+  onOpenFriendsInNewTab?: () => void;
+  onOpenDiscoverInNewTab?: () => void;
 }
 
 export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
@@ -93,6 +101,11 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onChannelContextMenu,
   discoverActive,
   onOpenDiscover,
+  onOpenSelfProfile,
+  onOpenChannelInNewTab,
+  onOpenDmInNewTab,
+  onOpenFriendsInNewTab,
+  onOpenDiscoverInNewTab,
 }) => {
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
@@ -185,7 +198,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 className="w-full px-2.5 py-2 rounded-md text-xs font-medium flex items-center justify-between transition-colors cursor-pointer hover:bg-[var(--hd-surface-active)]"
                 style={{ color: 'var(--hd-text-primary)' }}
               >
-                <span>Create Channel</span>
+                <span>Create Room</span>
                 <Plus className="w-3.5 h-3.5" />
               </button>
               <div
@@ -213,7 +226,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           <>
             <div className="space-y-0.5">
               <button
-                onClick={() => onSetHomeView('friends')}
+                onClick={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && onOpenFriendsInNewTab) {
+                    e.preventDefault();
+                    onOpenFriendsInNewTab();
+                    return;
+                  }
+                  onSetHomeView('friends');
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && onOpenFriendsInNewTab) {
+                    e.preventDefault();
+                    onOpenFriendsInNewTab();
+                  }
+                }}
                 className={`w-full px-2.5 py-2 rounded-md flex items-center justify-between text-sm font-medium transition-colors cursor-pointer ${
                   activeHomeView === 'friends'
                     ? 'bg-[var(--hd-surface-active)] text-[var(--hd-text-primary)]'
@@ -232,7 +258,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onOpenDiscover}
+                onClick={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && onOpenDiscoverInNewTab) {
+                    e.preventDefault();
+                    onOpenDiscoverInNewTab();
+                    return;
+                  }
+                  onOpenDiscover?.();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && onOpenDiscoverInNewTab) {
+                    e.preventDefault();
+                    onOpenDiscoverInNewTab();
+                  }
+                }}
                 className={`w-full px-2.5 py-2 rounded-md flex items-center justify-between text-sm font-medium transition-colors cursor-pointer ${
                   discoverActive
                     ? 'bg-[var(--hd-surface-active)] text-[var(--hd-text-primary)]'
@@ -303,7 +342,20 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                   return (
                     <button
                       key={thread.id}
-                      onClick={() => onSelectDm(thread.id)}
+                      onClick={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && onOpenDmInNewTab) {
+                          e.preventDefault();
+                          onOpenDmInNewTab(thread.id);
+                          return;
+                        }
+                        onSelectDm(thread.id);
+                      }}
+                      onAuxClick={(e) => {
+                        if (e.button === 1 && onOpenDmInNewTab) {
+                          e.preventDefault();
+                          onOpenDmInNewTab(thread.id);
+                        }
+                      }}
                       onContextMenu={(e) => onDmContextMenu?.(e, thread, other)}
                       className={`w-full px-2 py-1.5 rounded-md flex items-center gap-2.5 transition-colors cursor-pointer ${
                         active
@@ -374,13 +426,38 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     const voiceUsers = (ch.voiceUserIds || [])
                       .map((id) => users[id])
                       .filter(Boolean);
+                    const typeLabel =
+                      ch.type === 'announcement'
+                        ? 'annc.'
+                        : ch.type === 'forum'
+                        ? 'forum'
+                        : ch.type === 'canvas'
+                        ? 'canvas'
+                        : ch.type === 'stage'
+                        ? 'stage'
+                        : ch.type === 'voice'
+                        ? 'voice'
+                        : 'text';
 
                     return (
                       <div key={ch.id}>
                         <button
-                          onClick={() => onSelectChannel(ch.id)}
+                          onClick={(e) => {
+                            if ((e.metaKey || e.ctrlKey) && onOpenChannelInNewTab && activeServer) {
+                              e.preventDefault();
+                              onOpenChannelInNewTab(activeServer.id, ch.id);
+                              return;
+                            }
+                            onSelectChannel(ch.id);
+                          }}
+                          onAuxClick={(e) => {
+                            if (e.button === 1 && onOpenChannelInNewTab && activeServer) {
+                              e.preventDefault();
+                              onOpenChannelInNewTab(activeServer.id, ch.id);
+                            }
+                          }}
                           onContextMenu={(e) => onChannelContextMenu?.(e, ch)}
-                          className={`w-full px-2 py-1.5 rounded-md flex items-center justify-between text-[14px] transition-colors cursor-pointer group ${
+                          className={`w-full px-2 py-1.5 rounded-md flex items-center justify-between gap-2 text-[14px] transition-colors cursor-pointer group ${
                             isSelected
                               ? 'bg-[var(--hd-surface-active)] text-[var(--hd-text-primary)] font-medium'
                               : isUnread
@@ -388,29 +465,46 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                               : 'text-[var(--hd-text-secondary)] hover:bg-[var(--hd-surface-hover)] hover:text-[var(--hd-text-primary)]'
                           }`}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
+                          <span className="flex items-center gap-2 min-w-0 flex-1">
                             {ch.type === 'announcement' ? (
                               <Megaphone className="w-4 h-4 shrink-0 opacity-75" />
                             ) : isVoice ? (
                               <Volume2 className="w-4 h-4 shrink-0 opacity-75" />
+                            ) : ch.type === 'forum' ? (
+                              <MessagesSquare className="w-4 h-4 shrink-0 opacity-75" />
+                            ) : ch.type === 'canvas' ? (
+                              <LayoutGrid className="w-4 h-4 shrink-0 opacity-75" />
+                            ) : ch.type === 'stage' ? (
+                              <Mic className="w-4 h-4 shrink-0 opacity-75" />
                             ) : (
                               <Hash className="w-4 h-4 shrink-0 opacity-70" />
                             )}
                             <span className="truncate">{ch.name}</span>
+                            {ch.isPrivate && (
+                              <Lock className="w-3 h-3 shrink-0 opacity-60" />
+                            )}
                           </span>
-                          {isUnread && !isSelected && (
-                            <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#F23F43] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                              {ch.unreadCount}
-                            </span>
-                          )}
-                          {isVoice && voiceUsers.length > 0 && (
+                          <span className="flex items-center gap-1.5 shrink-0">
                             <span
-                              className="text-[11px] tabular-nums"
+                              className="text-[10.5px] font-medium lowercase tracking-tight opacity-65"
                               style={{ color: 'var(--hd-text-muted)' }}
                             >
-                              {voiceUsers.length}
+                              {typeLabel}
                             </span>
-                          )}
+                            {isUnread && !isSelected && (
+                              <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#F23F43] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                                {ch.unreadCount}
+                              </span>
+                            )}
+                            {isVoice && voiceUsers.length > 0 && (
+                              <span
+                                className="text-[11px] tabular-nums"
+                                style={{ color: 'var(--hd-text-muted)' }}
+                              >
+                                {voiceUsers.length}
+                              </span>
+                            )}
+                          </span>
                         </button>
 
                         {/* Voice participants nested cleanly below voice channel */}
@@ -589,19 +683,34 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               border: '1px solid var(--hd-border)',
             }}
           >
-            <div className="px-2 pb-2 mb-1.5" style={{ borderBottom: '1px solid var(--hd-border)' }}>
-              <div
-                className="text-xs font-semibold truncate"
-                style={{ color: 'var(--hd-text-primary)' }}
-              >
-                {currentUser.displayName}
+            <div className="px-2 pb-2 mb-1.5 flex items-center justify-between gap-2" style={{ borderBottom: '1px solid var(--hd-border)' }}>
+              <div className="min-w-0">
+                <div
+                  className="text-xs font-semibold truncate"
+                  style={{ color: 'var(--hd-text-primary)' }}
+                >
+                  {currentUser.displayName}
+                </div>
+                <div
+                  className="text-[11px] truncate"
+                  style={{ color: 'var(--hd-text-muted)' }}
+                >
+                  @{currentUser.username}
+                </div>
               </div>
-              <div
-                className="text-[11px] truncate"
-                style={{ color: 'var(--hd-text-muted)' }}
-              >
-                @{currentUser.username}
-              </div>
+              {onOpenSelfProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusMenuOpen(false);
+                    onOpenSelfProfile();
+                  }}
+                  className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--hd-surface-active)] hover:bg-[#5c64f4] hover:text-white transition-colors cursor-pointer shrink-0"
+                  style={{ color: 'var(--hd-text-primary)' }}
+                >
+                  Profile
+                </button>
+              )}
             </div>
             <div className="space-y-0.5">
               {(['online', 'idle', 'dnd', 'offline'] as UserStatus[]).map((st) => (

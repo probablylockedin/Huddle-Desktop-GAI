@@ -15,7 +15,7 @@ import {
   DISCOVER_SERVERS,
   DiscoverServer,
 } from '../data/discoverServers';
-import { Server } from '../types/huddle';
+import { DiscoverTabSnapshot, Server } from '../types/huddle';
 
 interface DiscoverBot {
   id: string;
@@ -143,6 +143,9 @@ function loadAddedBots(): string[] {
 
 interface DiscoverViewProps {
   existingServers: Server[];
+  initialState?: DiscoverTabSnapshot;
+  onStateChange?: (state: DiscoverTabSnapshot) => void;
+  suspendEscape?: boolean;
   onJoinServer: (server: DiscoverServer) => string;
   onGoToServer: (serverId: string) => void;
   onClose: () => void;
@@ -150,13 +153,16 @@ interface DiscoverViewProps {
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   existingServers,
+  initialState,
+  onStateChange,
+  suspendEscape = false,
   onJoinServer,
   onGoToServer,
   onClose,
 }) => {
-  const [mode, setMode] = useState<'servers' | 'bots'>('servers');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<'servers' | 'bots'>(initialState?.mode || 'servers');
+  const [searchQuery, setSearchQuery] = useState(initialState?.searchQuery || '');
+  const [loading, setLoading] = useState(!initialState);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [addingBotId, setAddingBotId] = useState<string | null>(null);
   const [previewServer, setPreviewServer] = useState<DiscoverServer | null>(null);
@@ -167,13 +173,34 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollTopRef = useRef<number>(initialState?.scrollTop || 0);
   const toastTimerRef = useRef<number | null>(null);
 
   // Brief skeleton shimmer on first open (< 800ms)
   useEffect(() => {
+    if (!loading) return;
     const timer = window.setTimeout(() => setLoading(false), 380);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [loading]);
+
+  useEffect(() => {
+    if (!loading && initialState?.scrollTop) {
+      const raf = window.requestAnimationFrame(() => {
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = initialState.scrollTop;
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [loading]);
+
+  useEffect(() => {
+    onStateChange?.({
+      mode,
+      searchQuery,
+      scrollTop: scrollTopRef.current,
+    });
+  }, [mode, searchQuery]);
 
   useEffect(() => {
     return () => {
@@ -183,6 +210,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   // Close preview modal or Discover on Escape
   useEffect(() => {
+    if (suspendEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewServer) {
@@ -196,7 +224,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [previewServer, previewBot, onClose]);
+  }, [suspendEscape, previewServer, previewBot, onClose]);
 
   const joinedMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -331,7 +359,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
+      className="absolute inset-0 z-30 flex flex-col overflow-hidden"
       style={{
         backgroundColor: '#191A26',
         color: '#F5F6FA',
@@ -466,6 +494,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       {/* Scrollable full-page card grid */}
       <div
         ref={scrollContainerRef}
+        onScroll={(e) => {
+          const top = e.currentTarget.scrollTop;
+          scrollTopRef.current = top;
+          onStateChange?.({ mode, searchQuery, scrollTop: top });
+        }}
         className="flex-1 overflow-y-auto hd-scroll px-4 sm:px-8 py-6"
       >
         <div className="max-w-6xl mx-auto pb-16">

@@ -4,6 +4,7 @@ import {
   Check,
   Compass,
   LayoutGrid,
+  Menu,
   MessageSquare,
   Phone,
   Search,
@@ -19,11 +20,14 @@ import { Avatar, STATUS_LABELS } from './Avatar';
 interface FriendsViewProps {
   users: Record<string, User>;
   currentUserId: string;
+  friendIds: string[];
   friendRequests: { id: string; userId: string; direction: 'incoming' | 'outgoing' }[];
   onMessageUser: (userId: string) => void;
   onAcceptRequest: (requestId: string) => void;
   onSendRequest: (username: string) => { ok: boolean; message: string };
+  onSelectUser?: (user: User) => void;
   onFriendContextMenu?: (e: React.MouseEvent, user: User) => void;
+  onOpenMobileNav?: () => void;
 }
 
 type HeaderSection = 'discovery' | 'security' | 'notifications' | 'platforms' | 'add';
@@ -32,11 +36,14 @@ type FriendsTab = 'online' | 'all' | 'pending' | 'blocked';
 export const FriendsView: React.FC<FriendsViewProps> = ({
   users,
   currentUserId,
+  friendIds,
   friendRequests,
   onMessageUser,
   onAcceptRequest,
   onSendRequest,
+  onSelectUser,
   onFriendContextMenu,
+  onOpenMobileNav,
 }) => {
   const [activeSection, setActiveSection] = useState<HeaderSection | null>(null);
   const [tab, setTab] = useState<FriendsTab>('online');
@@ -45,7 +52,9 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [handleInput, setHandleInput] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const others = Object.values(users).filter((u) => u.id !== currentUserId);
+  const others = Object.values(users).filter(
+    (u) => u.id !== currentUserId && friendIds.includes(u.id)
+  );
   const filtered = others.filter((u) => {
     const matchesTab = tab === 'online' ? u.status !== 'offline' : true;
     const matchesQuery =
@@ -77,21 +86,31 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     <div className="flex-1 flex flex-col h-full min-w-0">
       {/* Top Header */}
       <header
-        className="h-12 px-4 flex items-center justify-between gap-3 shrink-0"
+        className="h-12 px-4 flex items-center justify-between gap-2.5 shrink-0"
         style={{ borderBottom: '1px solid var(--hd-border)' }}
       >
         <div
-          className="flex items-center gap-2 font-display font-semibold text-sm shrink-0"
+          className="flex items-center gap-2.5 font-display font-semibold text-[15px] min-w-0 shrink-0"
           style={{ color: 'var(--hd-text-primary)' }}
         >
-          <Users className="w-4 h-4" />
-          <span>Friends</span>
+          {onOpenMobileNav && (
+            <button
+              type="button"
+              onClick={onOpenMobileNav}
+              className="md:hidden p-1 rounded hover:bg-[var(--hd-surface-hover)] shrink-0 cursor-pointer"
+              aria-label="Open navigation"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <Users className="w-4 h-4 shrink-0" style={{ color: 'var(--hd-text-muted)' }} />
+          <span className={searchOpen ? 'hidden sm:inline' : ''}>Friends</span>
         </div>
 
-        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+        <div className="flex items-center gap-1.5 ml-auto min-w-0">
           {searchOpen && (
             <div
-              className="flex items-center gap-1.5 px-2.5 h-8 rounded-md w-44"
+              className="flex items-center gap-1.5 px-2.5 h-8 rounded-md w-36 sm:w-44 min-w-0"
               style={{ backgroundColor: 'var(--hd-rail)' }}
             >
               <input
@@ -155,7 +174,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 title={item.label}
                 aria-label={item.label}
                 onClick={() => setActiveSection((cur) => (cur === item.id ? null : item.id))}
-                className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                className={`hidden sm:flex w-8 h-8 rounded-md items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   active
                     ? 'bg-[var(--hd-surface-active)] text-[var(--hd-text-primary)]'
                     : 'text-[var(--hd-text-secondary)] hover:bg-[var(--hd-surface-hover)] hover:text-[var(--hd-text-primary)]'
@@ -167,7 +186,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
           })}
 
           <div
-            className="w-[1px] h-5 mx-1 shrink-0"
+            className="hidden sm:block w-[1px] h-5 mx-1 shrink-0"
             style={{ backgroundColor: 'var(--hd-border)' }}
           />
 
@@ -177,7 +196,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               setActiveSection((cur) => (cur === 'add' ? null : 'add'));
               setFeedback(null);
             }}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               activeSection === 'add'
                 ? 'bg-[#6366F1]/20 text-[#A5A8FF]'
                 : 'text-white hover:opacity-90'
@@ -194,7 +213,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       </header>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto hd-scroll px-6 py-4 w-full">
+      <div className="flex-1 overflow-y-auto hd-scroll px-4 sm:px-6 py-4 w-full">
         {/* Full-Width Rounded Segmented Filter Bar */}
         <div
           className="flex w-full items-center gap-1 p-1 rounded-xl mb-5"
@@ -223,7 +242,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   setActiveSection(null);
                   setTab(item.id);
                 }}
-                className={`flex-1 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex-1 px-2 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--hd-canvas)] text-[var(--hd-text-primary)] shadow-sm'
                     : 'text-[var(--hd-text-muted)] hover:text-[var(--hd-text-primary)]'
@@ -359,11 +378,15 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   className="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-[var(--hd-surface-hover)] transition-colors"
                   style={{ borderTop: '1px solid var(--hd-border)' }}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onSelectUser?.(u)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                  >
                     <Avatar user={u} size="md" showStatus statusBorderColor="var(--hd-canvas)" />
                     <div className="min-w-0">
                       <div
-                        className="text-sm font-semibold truncate"
+                        className="text-sm font-semibold truncate hover:underline"
                         style={{ color: 'var(--hd-text-primary)' }}
                       >
                         {u.displayName}
@@ -372,7 +395,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         {u.customStatus || STATUS_LABELS[u.status]}
                       </div>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => onMessageUser(u.id)}
